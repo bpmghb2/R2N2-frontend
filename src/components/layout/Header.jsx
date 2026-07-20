@@ -37,6 +37,7 @@ import {
 } from '@/utils/exportacao';
 import { getRemainingDays } from '@/utils/prazo';
 import { formatDateBR } from '@/utils/formatters';
+import NovoQuadroModal from '@/app/(app)/cotacoes/components/NovoQuadroModal';
 
 // Itens do sino: cotações/controles em aberto vencidos ou vencendo hoje.
 function calcularNotificacoes(cotacoes, controles, cfg) {
@@ -81,6 +82,7 @@ export default function Header() {
   const { activeQuote } = useExport();
   const [menuUsuario, setMenuUsuario] = useState(false);
   const [menuExport, setMenuExport] = useState(false);
+  const [novoQuadroAberto, setNovoQuadroAberto] = useState(false);
 
   const nome = usuario?.nome || usuario?.email?.split('@')[0] || 'Usuário';
 
@@ -96,9 +98,13 @@ export default function Header() {
   const getSheet = () => document.getElementById(SHEET_ID);
 
   const baixarPNG = async () => {
+    if (!activeQuote) {
+      toast.error('Abra uma cotação para exportar.');
+      return;
+    }
     const el = getSheet();
-    if (!activeQuote || !el) {
-      toast.error('Abra a aba "Quadro Comparativo" de uma cotação para exportar.');
+    if (!el) {
+      toast.error('Adicione fornecedores e itens à cotação para gerar o comparativo.');
       return;
     }
     toast.info('Gerando PNG...');
@@ -111,9 +117,13 @@ export default function Header() {
   };
 
   const baixarPDF = async () => {
+    if (!activeQuote) {
+      toast.error('Abra uma cotação para exportar.');
+      return;
+    }
     const el = getSheet();
-    if (!activeQuote || !el) {
-      toast.error('Abra a aba "Quadro Comparativo" de uma cotação para exportar.');
+    if (!el) {
+      toast.error('Adicione fornecedores e itens à cotação para gerar o comparativo.');
       return;
     }
     toast.info('Gerando PDF...');
@@ -181,7 +191,7 @@ export default function Header() {
         <div className="md:absolute md:left-1/2 md:-translate-x-1/2 md:top-1/2 md:-translate-y-1/2 z-10 my-2 md:my-0 flex items-center gap-2">
           {hasPermission('cotacoes:criar') && (
             <button
-              onClick={() => router.push('/cotacoes/novo')}
+              onClick={() => setNovoQuadroAberto(true)}
               className="flex items-center gap-1.5 bg-[#1E2E46]/80 hover:bg-[#1E2E46] text-slate-100 border border-[#2E3F59]/80 px-3 py-1.5 rounded-lg text-xs font-medium transition cursor-pointer"
               title="Criar cotação"
             >
@@ -210,8 +220,6 @@ export default function Header() {
               title="Opções de Exportação"
             >
               <Download className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Exportar</span>
-              <ChevronDown className="w-3.5 h-3.5" />
             </button>
 
             <AnimatePresence>
@@ -413,6 +421,10 @@ export default function Header() {
           </div>
         </div>
       </div>
+
+      <AnimatePresence>
+        {novoQuadroAberto && <NovoQuadroModal onClose={() => setNovoQuadroAberto(false)} />}
+      </AnimatePresence>
     </header>
   );
 }

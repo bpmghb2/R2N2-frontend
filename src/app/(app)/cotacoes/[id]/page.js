@@ -119,7 +119,16 @@ export default function CotacaoDetalhePage() {
       </AnimatePresence>
 
       {aba === 'editor' && <CotacaoEditor cotacao={cotacao} />}
-      {aba === 'comparativo' && <ComparativoView cotacao={cotacao} />}
+
+      {/* Comparativo sempre montado: visível na aba, off-screen nas outras.
+          Assim o export (PDF/PNG) funciona de qualquer aba, sem exigir abrir o Comparativo. */}
+      <div
+        style={aba === 'comparativo' ? undefined : { position: 'absolute', left: '-100000px', top: 0, width: '1200px' }}
+        aria-hidden={aba !== 'comparativo'}
+      >
+        <ComparativoView cotacao={cotacao} />
+      </div>
+
       {aba === 'historico' && (
         <div className="bg-white border border-slate-200 rounded-2xl shadow-sm p-6">
           <h2 className="text-sm font-bold text-slate-700 mb-3">Histórico</h2>
