@@ -1,0 +1,62 @@
+name: Deploy Frontend [develop]
+
+on:
+  push:
+    branches:
+      - develop
+    paths:
+      - "src/**"
+      - "public/**"
+      - "package.json"
+      - "package-lock.json"
+      - "next.config.mjs"
+      - "jsconfig.json"
+      - "postcss.config.mjs"
+      - "Dockerfile"
+      - "docker-compose.yml"
+      - ".github/workflows/deploy-frontend-develop.yml"
+
+jobs:
+  deploy:
+    runs-on: [self-hosted, rn-gerenciadora]
+
+    steps:
+      - name: Baixando código do repositório
+        uses: actions/checkout@v4
+        with:
+          ref: develop
+
+      - name: 🚀 Deploy do Frontend [develop] via Docker
+        run: |
+          set -e
+
+          echo "🚀 Iniciando deploy do frontend [develop]..."
+
+          DEPLOY_DIR="/opt/rn-gerenciadora/frontend-dev"
+
+          echo "📁 Preparando diretório de deploy..."
+          mkdir -p "${DEPLOY_DIR}"
+
+          echo "📤 Sincronizando código..."
+          rsync -a --delete \
+            --exclude 'node_modules' \
+            --exclude '.next' \
+            --exclude '.env' \
+            --exclude '.env.local' \
+            --exclude '.git' \
+            ./ "${DEPLOY_DIR}/"
+
+          cd "${DEPLOY_DIR}"
+
+          echo "🐳 Buildando e subindo containers (Docker Compose)..."
+          docker compose build
+          docker compose up -d
+
+          sleep 5
+
+          echo "📊 Status dos containers:"
+          docker compose ps
+
+          echo ""
+          echo "✅ Deploy do Frontend [develop] concluído!"
+          echo "🕐 Horário: $(date '+%Y-%m-%d %H:%M:%S')"
