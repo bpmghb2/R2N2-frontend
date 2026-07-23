@@ -45,6 +45,18 @@ export default function Sidebar() {
     const f = filtroDoParam(statusParam);
     if (f) setFiltroStatus(f);
   }, [statusParam]);
+
+  // Sugestão inicial do filtro de datas: final = hoje, inicial = hoje - 30 dias.
+  // Em useEffect (cliente) para não divergir na hidratação (SSR).
+  useEffect(() => {
+    const ymd = (d) =>
+      `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    const hoje = new Date();
+    const inicio = new Date();
+    inicio.setDate(inicio.getDate() - 30);
+    setDataInicio(ymd(inicio));
+    setDataFim(ymd(hoje));
+  }, []);
   const [dataInicio, setDataInicio] = useState('');
   const [dataFim, setDataFim] = useState('');
 

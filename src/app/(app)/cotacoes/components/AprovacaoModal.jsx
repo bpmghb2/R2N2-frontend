@@ -32,7 +32,7 @@ function vencedor(cotacao) {
   return w;
 }
 
-export default function AprovacaoModal({ cotacao, onClose }) {
+export default function AprovacaoModal({ cotacao, onClose, onAprovado }) {
   const qc = useQueryClient();
   const suppliers = cotacao.suppliers || [];
 
@@ -62,9 +62,10 @@ export default function AprovacaoModal({ cotacao, onClose }) {
         justificativa: isDivergente ? justificativa.trim() : undefined,
         statusFinal,
       }),
-    onSuccess: () => {
+    onSuccess: (res) => {
       toast.success(`Cotação aprovada (${statusFinal}).`);
       qc.invalidateQueries({ queryKey: ['cotacoes'] });
+      if (onAprovado && res?.data) onAprovado(res.data);
       onClose();
     },
     onError: (e) => toast.error(e.response?.data?.message || 'Erro ao aprovar a cotação.'),

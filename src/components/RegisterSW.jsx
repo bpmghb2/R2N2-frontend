@@ -10,9 +10,21 @@ import { useEffect } from 'react';
  */
 export default function RegisterSW() {
   useEffect(() => {
-    if (process.env.NODE_ENV !== 'production') return;
     if (typeof window === 'undefined') return;
     if (!('serviceWorker' in navigator)) return;
+
+    // Em desenvolvimento, remove qualquer SW antigo (ex.: registrado numa
+    // visita anterior em produção). Um SW obsoleto serve HTML em cache que
+    // diverge do bundle atual — causa comum de erro de hidratação no celular.
+    if (process.env.NODE_ENV !== 'production') {
+      navigator.serviceWorker.getRegistrations?.().then((regs) => {
+        regs.forEach((r) => r.unregister());
+      }).catch(() => {});
+      if (typeof caches !== 'undefined') {
+        caches.keys?.().then((keys) => keys.forEach((k) => caches.delete(k))).catch(() => {});
+      }
+      return;
+    }
 
     navigator.serviceWorker
       .register('/sw.js')

@@ -38,6 +38,7 @@ import {
 import { getRemainingDays } from '@/utils/prazo';
 import { formatDateBR } from '@/utils/formatters';
 import NovoQuadroModal from '@/app/(app)/cotacoes/components/NovoQuadroModal';
+import NovoControleModal from '@/app/(app)/controles/components/NovoControleModal';
 
 // Itens do sino: cotações/controles em aberto vencidos ou vencendo hoje.
 function calcularNotificacoes(cotacoes, controles, cfg) {
@@ -83,6 +84,7 @@ export default function Header() {
   const [menuUsuario, setMenuUsuario] = useState(false);
   const [menuExport, setMenuExport] = useState(false);
   const [novoQuadroAberto, setNovoQuadroAberto] = useState(false);
+  const [novoControleAberto, setNovoControleAberto] = useState(false);
 
   const nome = usuario?.nome || usuario?.email?.split('@')[0] || 'Usuário';
 
@@ -162,11 +164,14 @@ export default function Header() {
     fn();
   };
 
+  // Perfil "cliente": header minimalista — apenas a logo.
+  const isCliente = usuario?.perfil === 'cliente';
+
   return (
     <header className="sticky top-0 z-40 no-print bg-[#0B192C] text-white border-b border-[#1E2E46]/40 py-3.5 px-6 shrink-0 shadow-md relative">
       <div className="w-full flex flex-col md:flex-row items-center justify-between gap-4 relative">
         <div className="flex items-center gap-4 shrink-0">
-          <div className="flex items-center h-8 md:h-10 shrink-0">
+          <div className={`flex items-center shrink-0 ${isCliente ? 'h-12 md:h-14' : 'h-8 md:h-10'}`}>
             <img
               src="/logo1.png"
               alt="Logo"
@@ -174,20 +179,32 @@ export default function Header() {
               referrerPolicy="no-referrer"
             />
           </div>
-          <button
-            onClick={() => {
-              if (activeQuote) router.push(`/cotacoes/${activeQuote.id}?tab=historico`);
-              else toast.info('Abra uma cotação para ver o histórico.');
-            }}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition border cursor-pointer bg-[#1E2E46]/80 hover:bg-[#1E2E46] text-slate-100 border-[#2E3F59]/80"
-            title="Histórico da cotação aberta"
-          >
-            <ListFilter className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">Histórico</span>
-          </button>
+          {!isCliente && (
+            <button
+              onClick={() => router.push('/cotacoes')}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition border cursor-pointer bg-[#1E2E46]/80 hover:bg-[#1E2E46] text-slate-100 border-[#2E3F59]/80"
+              title="Ver lista de cotações"
+            >
+              <ListFilter className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Histórico</span>
+            </button>
+          )}
         </div>
 
+        {/* Cliente: única ação disponível — sair (apenas ícone, canto superior direito). */}
+        {isCliente && (
+          <button
+            onClick={logout}
+            className="absolute right-0 top-1/2 -translate-y-1/2 flex items-center justify-center w-10 h-10 rounded-lg text-slate-300 hover:text-white hover:bg-[#1E2E46] transition cursor-pointer shrink-0"
+            title="Sair"
+            aria-label="Sair"
+          >
+            <LogOut className="w-5 h-5" />
+          </button>
+        )}
+
         {/* Botões centrais de criação */}
+        {!isCliente && (
         <div className="md:absolute md:left-1/2 md:-translate-x-1/2 md:top-1/2 md:-translate-y-1/2 z-10 my-2 md:my-0 flex items-center gap-2">
           {hasPermission('cotacoes:criar') && (
             <button
@@ -201,7 +218,7 @@ export default function Header() {
           )}
           {podeControles && hasPermission('controles:criar') && (
             <button
-              onClick={() => router.push('/controles/novo')}
+              onClick={() => setNovoControleAberto(true)}
               className="flex items-center gap-1.5 bg-[#1E2E46]/80 hover:bg-[#1E2E46] text-slate-100 border border-[#2E3F59]/80 px-3 py-1.5 rounded-lg text-xs font-medium transition cursor-pointer"
               title="Criar controle"
             >
@@ -210,7 +227,9 @@ export default function Header() {
             </button>
           )}
         </div>
+        )}
 
+        {!isCliente && (
         <div className="flex flex-wrap items-center gap-2">
           {/* Menu de Exportação */}
           <div className="relative">
@@ -420,10 +439,15 @@ export default function Header() {
             </AnimatePresence>
           </div>
         </div>
+        )}
       </div>
 
       <AnimatePresence>
         {novoQuadroAberto && <NovoQuadroModal onClose={() => setNovoQuadroAberto(false)} />}
+      </AnimatePresence>
+
+      <AnimatePresence>
+        {novoControleAberto && <NovoControleModal onClose={() => setNovoControleAberto(false)} />}
       </AnimatePresence>
     </header>
   );

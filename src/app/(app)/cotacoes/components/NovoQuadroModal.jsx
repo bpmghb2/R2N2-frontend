@@ -25,6 +25,9 @@ export default function NovoQuadroModal({ onClose }) {
         title: formatType === 'Serviço' ? 'Quadro Comparativo de Serviços' : 'Quadro Comparativo de Insumos',
         formatType,
         prazoDias: formatType === 'Serviço' ? prazoContratos : prazoCompras,
+        // Projeto/Obra e Cliente vêm das Configurações (como no ProjetoCRU) — não são editáveis na cotação.
+        projectName: cfg.default_project_name || '',
+        clientName: cfg.client_identification || '',
         date: hoje,
         status: 'Rascunho',
         suppliers: [],

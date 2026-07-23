@@ -28,6 +28,21 @@ export const formatDateBR = (dateStr) => {
   return dateStr;
 };
 
+// Data + hora (dd/mm/aaaa hh:mm). Mostra a hora só quando o valor a possui (ISO com "T").
+export const formatDateTimeBR = (v) => {
+  if (!v) return '—';
+  const d = new Date(v);
+  if (isNaN(d.getTime())) return formatDateBR(v);
+  const dia = String(d.getDate()).padStart(2, '0');
+  const mes = String(d.getMonth() + 1).padStart(2, '0');
+  const ano = d.getFullYear();
+  const temHora = typeof v === 'string' && v.includes('T');
+  if (!temHora) return `${dia}/${mes}/${ano}`;
+  const hh = String(d.getHours()).padStart(2, '0');
+  const mm = String(d.getMinutes()).padStart(2, '0');
+  return `${dia}/${mes}/${ano} ${hh}:${mm}`;
+};
+
 export const getUserNameFromEmail = (email, customUsers) => {
   if (!email) return '';
   const cleanEmail = email.trim().toLowerCase();

@@ -1,6 +1,7 @@
 'use client';
 
-import { usePathname } from 'next/navigation';
+import { useEffect } from 'react';
+import { usePathname, useRouter } from 'next/navigation';
 import { useAuth } from '@/context/AuthContext';
 import Header from './Header';
 import Sidebar from './Sidebar';
@@ -15,6 +16,14 @@ const COM_SIDEBAR = ['/cotacoes', '/controles'];
 export default function ProtectedLayout({ children }) {
   const { usuario, carregando } = useAuth();
   const pathname = usePathname();
+  const router = useRouter();
+
+  // Perfil "cliente" só acessa o Painel de Pendências (lista de cards).
+  useEffect(() => {
+    if (usuario?.perfil === 'cliente' && pathname !== '/pendencias') {
+      router.replace('/pendencias');
+    }
+  }, [usuario, pathname, router]);
 
   if (carregando) {
     return (

@@ -64,13 +64,15 @@ function Login() {
         localStorage.removeItem('remembered_email');
         localStorage.removeItem('remember_me');
       }
-      const redirect = searchParams.get('redirect') || '/dashboard';
-      router.replace(redirect);
+      // Perfil "cliente" acessa apenas o Painel de Pendências (lista de cards).
+      const perfil = res?.data?.usuario?.perfil;
+      const destino =
+        perfil === 'cliente' ? '/pendencias' : searchParams.get('redirect') || '/dashboard';
+      router.replace(destino);
     } catch (err) {
       setError(
         err?.response?.data?.message || 'Credenciais inválidas. Verifique o usuário e a senha.'
       );
-      console.error(err);
     } finally {
       setLoading(false);
     }
