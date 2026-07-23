@@ -3,16 +3,14 @@
 import { useState, useEffect } from 'react';
 import { useParams, useSearchParams } from 'next/navigation';
 import { useQuery } from '@tanstack/react-query';
-import { AnimatePresence } from 'motion/react';
 import { toast } from 'sonner';
-import { FileText, BarChart3, History, CheckCircle2, Lock, ShoppingCart } from 'lucide-react';
+import { FileText, BarChart3, History, Lock, ShoppingCart } from 'lucide-react';
 import { cotacoesService } from '@/services/cotacoesService';
 import { configuracoesService } from '@/services/configuracoesService';
 import LoadingSpinner from '@/components/ui/LoadingSpinner';
 import CotacaoEditor from '@/app/(app)/cotacoes/components/CotacaoEditor';
 import ComparativoView from '@/app/(app)/cotacoes/components/ComparativoView';
-import AprovacaoModal from '@/app/(app)/cotacoes/components/AprovacaoModal';
-import { formatDateBR } from '@/utils/formatters';
+import { formatDateBR, formatDateTimeBR } from '@/utils/formatters';
 import { pedidoDeCompra } from '@/utils/exportacao';
 import { useExport } from '@/context/ExportContext';
 import { usePermissions } from '@/context/PermissionContext';
@@ -30,7 +28,6 @@ export default function CotacaoDetalhePage() {
     ? searchParams.get('tab')
     : 'editor';
   const [aba, setAba] = useState(abaInicial);
-  const [aprovacaoAberta, setAprovacaoAberta] = useState(false);
   const { registrarCotacao, limparCotacao } = useExport();
   const { hasPermission } = usePermissions();
 
@@ -96,27 +93,13 @@ export default function CotacaoDetalhePage() {
               <ShoppingCart className="w-4 h-4" /> Pedido de Compra
             </button>
           )}
-          {cotacao.locked ? (
+          {cotacao.locked && (
             <span className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-slate-400 px-2">
               <Lock className="w-3.5 h-3.5" /> Bloqueada
             </span>
-          ) : (
-            hasPermission('cotacoes:aprovar') &&
-            !['Aprovado', 'Aprovado pela Gerenciadora', 'Recusado'].includes(cotacao.status) && (
-              <button
-                onClick={() => setAprovacaoAberta(true)}
-                className="flex items-center gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white px-3 py-1.5 rounded-lg text-xs font-bold uppercase tracking-wider transition cursor-pointer"
-              >
-                <CheckCircle2 className="w-4 h-4" /> Aprovar
-              </button>
-            )
           )}
         </div>
       </div>
-
-      <AnimatePresence>
-        {aprovacaoAberta && <AprovacaoModal cotacao={cotacao} onClose={() => setAprovacaoAberta(false)} />}
-      </AnimatePresence>
 
       {aba === 'editor' && <CotacaoEditor cotacao={cotacao} />}
 
@@ -136,9 +119,11 @@ export default function CotacaoDetalhePage() {
             <p className="text-xs text-slate-400">Nenhum evento registrado.</p>
           ) : (
             <ul className="space-y-2.5">
-              {cotacao.history.map((h) => (
+              {[...cotacao.history]
+                .sort((a, b) => new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime())
+                .map((h) => (
                 <li key={h.id} className="text-xs text-slate-600 flex gap-3">
-                  <span className="text-slate-400 font-mono shrink-0 w-24">{formatDateBR(h.timestamp)}</span>
+                  <span className="text-slate-400 font-mono shrink-0 w-28">{formatDateTimeBR(h.timestamp)}</span>
                   <div>
                     <p className="text-slate-700">{h.message}</p>
                     {h.justification && <p className="text-[11px] text-slate-400 italic">{h.justification}</p>}

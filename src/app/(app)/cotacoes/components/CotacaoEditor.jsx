@@ -8,9 +8,36 @@ import { PlusSquare, Trash2, Settings2, Package, Users, FileText, Star, ChevronD
 import { cotacoesService } from '@/services/cotacoesService';
 import { configuracoesService } from '@/services/configuracoesService';
 import { getRemainingDays as calcRemainingDays, getAdjustedDateForUnfreeze } from '@/utils/prazo';
-import { copyToClipboard } from '@/utils/formatters';
+import { copyToClipboard, formatBRL, getHistoryUserFromEmail } from '@/utils/formatters';
+import { SHEET_ID, exportarPDF } from '@/utils/exportacao';
 import { usePermissions } from '@/context/PermissionContext';
+import { useAuth } from '@/context/AuthContext';
 import AcaoModal from './AcaoModal';
+import AprovacaoModal from './AprovacaoModal';
+import SenhaMestraModal from './SenhaMestraModal';
+
+// Texto base do e-mail (idêntico ao ProjetoCRU). Usado quando não há
+// template configurado em Configurações (cfg.email_template).
+const DEFAULT_EMAIL_TEMPLATE = `Prezado(a) {{NOME_DESTINATARIO}},
+
+Encaminho em anexo o Quadro Comparativo de Propostas ({{CODIGO_COT}}), referente à disciplina de {{DISCIPLINA}}, para a obra {{NOME_OBRA}}.
+
+Foram analisadas {{TOTAL_FORNECEDORES}} propostas, com os seguintes resultados:
+
+• Vencedora global: {{FORNECEDOR_1_NOME}}, com orçamento total de {{FORNECEDOR_1_VALOR}}/mês
+• 2º lugar: {{FORNECEDOR_2_NOME}} – {{FORNECEDOR_2_VALOR}} ({{FORNECEDOR_2_VARIACAO}})
+• 3º lugar: {{FORNECEDOR_3_NOME}} – {{FORNECEDOR_3_VALOR}} ({{FORNECEDOR_3_VARIACAO}})
+• {{FORNECEDOR_4_NOME}}: {{FORNECEDOR_4_OBSERVACAO}}
+
+A proposta vencedora representa uma economia de {{ECONOMIA_VALOR}} ({{ECONOMIA_PERCENTUAL}}) em relação ao segundo colocado. Todas as empresas oferecem prazo de pagamento de {{PRAZO_PAGAMENTO}}.
+
+O escopo inclui: {{ITENS_INCLUSOS}}.
+
+Não estão contemplados no escopo: {{ITENS_NAO_INCLUSOS}}, os quais serão negociados separadamente.
+
+O orçamento encontra-se com status {{STATUS_ORCAMENTO}}, aguardando aprovação.
+
+Qualquer dúvida, estou à disposição.`;
 
 const formatAlphanumericToTitleCase = (text) => {
   if (!text) return '';
@@ -41,6 +68,7 @@ export default function CotacaoEditor({ cotacao }) {
 
   // Configurações reais (prazos/alçada) e permissão de escrita.
   const { hasPermission } = usePermissions();
+  const { usuario } = useAuth();
   const { data: cfgResp } = useQuery({ queryKey: ['configuracoes'], queryFn: () => configuracoesService.obter() });
   const cfg = cfgResp?.data || {};
   const configSettings = {
@@ -85,14 +113,27 @@ export default function CotacaoEditor({ cotacao }) {
   });
 
   // Autosave debounced: persiste sempre que o estado local muda (após edição do usuário).
+  // Nunca autosalva cotação bloqueada (aprovada) — evita sobrescrever o estado do servidor.
   useEffect(() => {
-    if (!dirtyRef.current) return;
+    if (!dirtyRef.current || activeQuote.locked) return;
     const t = setTimeout(() => {
       atualizarMutation.mutate(activeQuote);
     }, 800);
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeQuote]);
+
+  // Troca de status via endpoint dedicado do backend (grava histórico + trata freeze no servidor).
+  const alterarStatusMutation = useMutation({
+    mutationFn: ({ status, comentario }) => cotacoesService.alterarStatus(activeQuote.id, { status, comentario }),
+    onSuccess: (res) => {
+      dirtyRef.current = false;
+      if (res?.data) setActiveQuote(normalize(res.data));
+      qc.invalidateQueries({ queryKey: ['cotacoes'] });
+      toast.success('Status atualizado.');
+    },
+    onError: (e) => toast.error(e.response?.data?.message || 'Erro ao alterar status'),
+  });
 
   // patchActiveQuoteField: aceita (campo, valor) OU um objeto parcial.
   const patchActiveQuoteField = (fieldOrFields, value) => {
@@ -194,8 +235,11 @@ export default function CotacaoEditor({ cotacao }) {
     patchActiveQuoteField('exclusions', activeQuote.exclusions.map(e => (e.id === id ? { ...e, [field]: value } : e)));
   };
 
-  // Estado do modal de ação (excluir / desbloquear / freeze / unfreeze).
+  // Estado do modal de ação (excluir / desbloquear / unfreeze).
   const [modalAcao, setModalAcao] = useState(null);
+  const [aprovacaoAberta, setAprovacaoAberta] = useState(false);
+  // Ação pendente que exige senha mestra: 'freeze' (Aguardando Fornecedor) | 'reset' (Reiniciar Contador).
+  const [acaoMestra, setAcaoMestra] = useState(null);
 
   const limitePrazo = () =>
     activeQuote.prazoDias != null
@@ -214,29 +258,87 @@ export default function CotacaoEditor({ cotacao }) {
     ...(base.history || []),
   ];
 
-  // Muda status; intercepta freeze/unfreeze (Aguardando Fornecedor) para pedir o motivo.
+  // Congela o prazo (Aguardando Fornecedor).
+  const aplicarFreeze = () => {
+    const rem = calcRemainingDays(activeQuote.createdAt || activeQuote.date, limitePrazo());
+    patchActiveQuoteField({
+      status: 'Aguardando Fornecedor',
+      frozenAt: new Date().toISOString(),
+      frozenRemainingDays: rem,
+      history: addHistorico(activeQuote, {
+        type: 'status_change',
+        fromStatus: activeQuote.status,
+        toStatus: 'Aguardando Fornecedor',
+        message: 'Status alterado para "Aguardando Fornecedor" (prazo congelado).',
+      }),
+    });
+  };
+
+  // Retoma o prazo (descongela) — após a senha mestra.
+  const aplicarUnfreeze = () => {
+    const rem = activeQuote.frozenRemainingDays;
+    const novoCreatedAt =
+      rem != null ? getAdjustedDateForUnfreeze(rem, limitePrazo(), 'iso') : activeQuote.createdAt || new Date().toISOString();
+    patchActiveQuoteField({
+      status: 'Pendente',
+      createdAt: novoCreatedAt,
+      frozenAt: undefined,
+      frozenRemainingDays: undefined,
+      history: addHistorico(activeQuote, {
+        type: 'status_change',
+        fromStatus: 'Aguardando Fornecedor',
+        toStatus: 'Pendente',
+        message: 'Prazo retomado (descongelado).',
+      }),
+    });
+  };
+
+  // QUALQUER alteração do Status Interno exige a senha mestra (gate único).
   const handleStatusChange = (novoStatus) => {
     const atual = activeQuote.status;
     if (novoStatus === atual) return;
-    if (novoStatus === 'Aguardando Fornecedor') {
-      setModalAcao({ tipo: 'freeze', status: novoStatus });
+    if ((novoStatus === 'Aprovado' || novoStatus === 'Aprovado pela Gerenciadora') && !hasPermission('cotacoes:aprovar')) {
+      toast.error('Você não tem permissão para aprovar cotações.');
       return;
     }
-    if (atual === 'Aguardando Fornecedor' && novoStatus === 'Pendente') {
-      setModalAcao({ tipo: 'unfreeze', status: novoStatus });
-      return;
-    }
-    patchActiveQuoteField('status', novoStatus);
+    setAcaoMestra({ tipo: 'status', novoStatus });
   };
 
   const handleForceUnlock = () => setModalAcao({ tipo: 'desbloquear' });
 
-  const handleResetTimer = () => {
+  // Reinicia o contador de prazo (após confirmar a senha mestra).
+  const aplicarReset = () => {
     patchActiveQuoteField({
       createdAt: new Date().toISOString(),
       frozenAt: undefined,
       frozenRemainingDays: undefined,
     });
+  };
+  const handleResetTimer = () => setAcaoMestra({ tipo: 'reset' });
+
+  // Executa a ação pendente depois que a senha mestra é validada.
+  const executarComSenhaMestra = () => {
+    const acao = acaoMestra;
+    setAcaoMestra(null);
+    if (!acao) return;
+    if (acao.tipo === 'reset') {
+      aplicarReset();
+      return;
+    }
+    if (acao.tipo === 'excluir') {
+      removerMutation.mutate();
+      return;
+    }
+    if (acao.tipo === 'status') {
+      const ns = acao.novoStatus;
+      if (ns === 'Aprovado' || ns === 'Aprovado pela Gerenciadora') {
+        setAprovacaoAberta(true);
+        return;
+      }
+      // Demais status (Aguardando Fornecedor, Pendente, Rascunho, Recusado...) →
+      // endpoint do backend: grava histórico e trata freeze/unfreeze no servidor.
+      alterarStatusMutation.mutate({ status: ns });
+    }
   };
 
   // Clonar via service.
@@ -260,7 +362,7 @@ export default function CotacaoEditor({ cotacao }) {
     },
     onError: (e) => toast.error(e.response?.data?.message || 'Erro ao excluir'),
   });
-  const handleDeleteQuotation = () => setModalAcao({ tipo: 'excluir' });
+  const handleDeleteQuotation = () => setAcaoMestra({ tipo: 'excluir' });
 
   // Executa a ação confirmada no modal (excluir / desbloquear / freeze / unfreeze).
   const executarAcaoModal = (comentario) => {
@@ -352,24 +454,151 @@ export default function CotacaoEditor({ cotacao }) {
     },
   };
 
-  // Copiar texto para e-mail (montado a partir da própria cotação).
+  // Copiar texto para e-mail — porte fiel do ProjetoCRU (App.tsx handleCopyEmailText).
+  // Preenche o template (cfg.email_template) com os dados da cotação, ordena os
+  // fornecedores pelo menor total (frete+impostos inclusos), calcula variações e
+  // economia, copia para a área de transferência e registra a data de envio na 1ª cópia.
   const handleCopyEmailText = async () => {
-    const lines = [];
-    lines.push(`Cotação ${activeQuote.number} — ${activeQuote.title || ''}`.trim());
-    if (activeQuote.projectName) lines.push(`Projeto: ${activeQuote.projectName}`);
-    if (activeQuote.clientName) lines.push(`Cliente: ${activeQuote.clientName}`);
-    lines.push('');
-    activeQuote.items.forEach((it, i) => {
-      lines.push(`${i + 1}. ${it.description} — ${it.quantity} ${it.unit}`);
-    });
-    const ok = await copyToClipboard(lines.join('\n'));
-    if (ok) toast.success('Texto copiado para e-mail');
-    else toast.error('Não foi possível copiar');
+    const targetQuote = activeQuote;
+    if (!targetQuote) return;
+
+    const template = cfg.email_template || DEFAULT_EMAIL_TEMPLATE;
+    if (!template) {
+      toast.error('Nenhum texto base configurado.');
+      return;
+    }
+
+    const sortedSuppliers = [...(targetQuote.suppliers || [])]
+      .sort((a, b) => {
+        const totalA = totalDoFornecedor(a);
+        const totalB = totalDoFornecedor(b);
+        // Fornecedores sem valor vão para o fim.
+        if (totalA === 0) return 1;
+        if (totalB === 0) return -1;
+        return totalA - totalB;
+      })
+      .filter((s) => totalDoFornecedor(s) > 0);
+
+    const winner = sortedSuppliers[0];
+    const second = sortedSuppliers[1];
+
+    let text = template;
+    text = text.replace(/{{NOME_DESTINATARIO}}/g, '[Nome]');
+    text = text.replace(/{{CODIGO_COT}}/g, targetQuote.number || '');
+    text = text.replace(/{{DISCIPLINA}}/g, targetQuote.title || '');
+    text = text.replace(/{{NOME_OBRA}}/g, targetQuote.projectName || '');
+    text = text.replace(/{{TOTAL_FORNECEDORES}}/g, (targetQuote.suppliers || []).length.toString());
+    const todosFornecedores = (targetQuote.suppliers || []).map((s) => s.name).filter(Boolean).join(', ');
+    text = text.replace(/{{TODOS_FORNECEDORES}}/g, todosFornecedores);
+
+    // Fornecedor 1 a 5.
+    for (let i = 0; i < 5; i++) {
+      const sup = sortedSuppliers[i];
+      const supNumber = i + 1;
+      const regexNome = new RegExp(`{{FORNECEDOR_${supNumber}_NOME}}`, 'g');
+      const regexValor = new RegExp(`{{FORNECEDOR_${supNumber}_VALOR}}`, 'g');
+      const regexVariacao = new RegExp(`{{FORNECEDOR_${supNumber}_VARIACAO}}`, 'g');
+      const regexObs = new RegExp(`{{FORNECEDOR_${supNumber}_OBSERVACAO}}`, 'g');
+
+      if (sup) {
+        text = text.replace(regexNome, sup.name);
+        text = text.replace(regexValor, formatBRL(totalDoFornecedor(sup)));
+
+        if (i > 0 && winner) {
+          const totalWinner = totalDoFornecedor(winner);
+          const totalThis = totalDoFornecedor(sup);
+          const varPerc = ((totalThis - totalWinner) / totalWinner) * 100;
+          text = text.replace(regexVariacao, `+${varPerc.toFixed(1)}% em relação à vencedora`);
+        } else {
+          text = text.replace(regexVariacao, '');
+        }
+        text = text.replace(regexObs, '');
+      } else {
+        text = text.replace(regexNome, '');
+        text = text.replace(regexValor, '');
+        text = text.replace(regexVariacao, '');
+        text = text.replace(regexObs, '');
+      }
+    }
+
+    if (winner && second) {
+      const totalWinner = totalDoFornecedor(winner);
+      const totalSecond = totalDoFornecedor(second);
+      const economy = totalSecond - totalWinner;
+      const economyPerc = (economy / totalSecond) * 100;
+      text = text.replace(/{{ECONOMIA_VALOR}}/g, formatBRL(economy));
+      text = text.replace(/{{ECONOMIA_PERCENTUAL}}/g, `${economyPerc.toFixed(1)}%`);
+    } else {
+      text = text.replace(/{{ECONOMIA_VALOR}}/g, 'R$ 0,00');
+      text = text.replace(/{{ECONOMIA_PERCENTUAL}}/g, '0%');
+    }
+
+    text = text.replace(/{{PRAZO_PAGAMENTO}}/g, winner ? (winner.paymentTerm || 'a negociar') : 'a negociar');
+
+    const inclusos = (targetQuote.inclusions || []).map((inc) => inc.service).join(', ');
+    const naoInclusos = (targetQuote.exclusions || []).map((exc) => exc.service).join(', ');
+
+    text = text.replace(/{{ITENS_INCLUSOS}}/g, inclusos || '-');
+    text = text.replace(/{{ITENS_NAO_INCLUSOS}}/g, naoInclusos || '-');
+
+    let friendlyStatus = 'Pendente';
+    if (targetQuote.status === 'Aprovado') {
+      friendlyStatus = 'Aprovado cliente';
+    } else if (targetQuote.status === 'Aprovado pela Gerenciadora') {
+      friendlyStatus = 'Aprovado pela Gerenciadora';
+    }
+    text = text.replace(/{{STATUS_ORCAMENTO}}/g, friendlyStatus);
+
+    // Remove linhas de bullets que ficaram vazias (menos de N fornecedores).
+    const cleanLines = text
+      .split('\n')
+      .filter((line) => {
+        if (line.match(/2º lugar:.*–.*\(\)/) || line.match(/2º lugar:.*-.*\(\)/)) return false;
+        if (line.match(/3º lugar:.*–.*\(\)/) || line.match(/3º lugar:.*-.*\(\)/)) return false;
+        if (line.trim() === '• :') return false;
+        if (line.trim() === '•') return false;
+        return true;
+      })
+      .join('\n');
+
+    const copied = await copyToClipboard(cleanLines);
+    if (copied) {
+      toast.success('Texto para e-mail copiado diretamente para a área de transferência!');
+
+      // Registra a data de envio na primeira cópia (não sobrescreve cotação bloqueada).
+      if (!targetQuote.emailSentAt && !targetQuote.locked) {
+        const historyEntry = {
+          id: `hist-${Date.now()}-email`,
+          timestamp: new Date().toISOString(),
+          type: 'general',
+          user: getHistoryUserFromEmail(usuario?.email),
+          message: 'Texto de e-mail copiado pela primeira vez. Data de envio registrada.',
+        };
+        patchActiveQuoteField({
+          emailSentAt: new Date().toISOString(),
+          history: [...(targetQuote.history || []), historyEntry],
+        });
+      }
+    } else {
+      toast.info('Não foi possível copiar automaticamente. Selecione o texto manualmente.');
+    }
   };
 
-  // Exportar PDF (lógica original vive no App.tsx; stub por enquanto).
-  const handleExportPDF = () => {
-    toast('Exportação em PDF em breve.');
+  // Exportar PDF — mesma exportação de "Opções de Exportação > PDF" do Header:
+  // usa o quadro comparativo (SHEET_ID) montado na página de detalhe.
+  const handleExportPDF = async () => {
+    const el = typeof document !== 'undefined' ? document.getElementById(SHEET_ID) : null;
+    if (!el) {
+      toast.error('Adicione fornecedores e itens à cotação para gerar o comparativo.');
+      return;
+    }
+    toast.info('Gerando PDF...');
+    try {
+      await exportarPDF(el, activeQuote, cfg);
+      toast.success('Relatório PDF baixado com sucesso!');
+    } catch {
+      toast.error('Erro ao exportar PDF.');
+    }
   };
 
   const [collapsedSections, setCollapsedSections] = useState({
@@ -1591,6 +1820,35 @@ export default function CotacaoEditor({ cotacao }) {
           carregando={removerMutation.isPending}
           onConfirmar={executarAcaoModal}
           onFechar={() => setModalAcao(null)}
+        />
+      )}
+
+      {aprovacaoAberta && (
+        <AprovacaoModal
+          cotacao={activeQuote}
+          onAprovado={(nova) => setActiveQuote(normalize(nova))}
+          onClose={() => setAprovacaoAberta(false)}
+        />
+      )}
+
+      {acaoMestra && (
+        <SenhaMestraModal
+          titulo={
+            acaoMestra.tipo === 'reset'
+              ? 'Reiniciar Contador'
+              : acaoMestra.tipo === 'excluir'
+              ? 'Excluir Cotação'
+              : 'Alterar Status Interno'
+          }
+          descricao={
+            acaoMestra.tipo === 'reset'
+              ? 'Informe a senha mestra para reiniciar o contador de prazo desta cotação.'
+              : acaoMestra.tipo === 'excluir'
+              ? 'Esta ação é irreversível. Informe a senha mestra para excluir esta cotação.'
+              : `Informe a senha mestra para alterar o status para "${acaoMestra.novoStatus}".`
+          }
+          onConfirmar={executarComSenhaMestra}
+          onFechar={() => setAcaoMestra(null)}
         />
       )}
     </section>

@@ -100,7 +100,7 @@ export default function ComparativoView({ cotacao }) {
     <div id={SHEET_ID} className="printable-area bg-white border border-slate-200 rounded-2xl shadow-sm p-4 sm:p-8 space-y-8 relative overflow-hidden">
       {/* HEADER / BRANDING */}
       <div className="flex flex-col md:flex-row items-start justify-between gap-4 pb-6 border-b border-slate-200">
-        <img src={logo} alt="Logo" className="object-contain h-12" referrerPolicy="no-referrer" onError={(e) => (e.currentTarget.style.display = 'none')} />
+        <img src={logo} alt="Logo" className="object-contain h-24 md:h-32" referrerPolicy="no-referrer" onError={(e) => (e.currentTarget.style.display = 'none')} />
         <div className="text-right flex flex-col items-end w-full md:w-auto">
           <div className="bg-slate-50 font-mono text-slate-800 px-3 py-1 rounded border border-slate-200 font-bold text-xs inline-block">
             Código: {cotacao.number}
@@ -119,11 +119,11 @@ export default function ComparativoView({ cotacao }) {
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 p-4 rounded-xl bg-slate-50 border border-slate-200 text-xs">
         <div>
           <span className="text-[10px] text-slate-400 font-bold uppercase tracking-wider block mb-0.5">Projeto / Obra</span>
-          <strong className="text-slate-800 font-semibold">{cotacao.projectName || '—'}</strong>
+          <strong className="text-slate-800 font-semibold">{cfg.default_project_name || cotacao.projectName || '—'}</strong>
         </div>
         <div>
           <span className="text-[10px] text-slate-400 font-bold uppercase tracking-wider block mb-0.5">Cliente</span>
-          <strong className="text-slate-800 font-semibold">{cotacao.clientName || '—'}</strong>
+          <strong className="text-slate-800 font-semibold">{cfg.client_identification || cotacao.clientName || '—'}</strong>
         </div>
         <div>
           <span className="text-[10px] text-slate-400 font-bold uppercase tracking-wider block mb-0.5">Data limite para resposta</span>

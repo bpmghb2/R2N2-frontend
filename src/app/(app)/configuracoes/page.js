@@ -15,10 +15,16 @@ import {
   Database,
   Download,
   Upload,
-  Loader2
+  Loader2,
+  KeyRound,
+  Lock,
+  AlertTriangle,
+  X
 } from 'lucide-react';
+import { AnimatePresence, motion } from 'motion/react';
 import { configuracoesService } from '@/services/configuracoesService';
 import { importacaoService } from '@/services/importacaoService';
+import { useAuth } from '@/context/AuthContext';
 import ApiKeySection from './components/ApiKeySection';
 import LoadingSpinner from '@/components/ui/LoadingSpinner';
 
@@ -74,9 +80,15 @@ const toApi = (c = {}) => ({
 export default function ConfiguracoesPage() {
   const router = useRouter();
   const qc = useQueryClient();
+  const { usuario } = useAuth();
 
   const [localConfig, setLocalConfig] = React.useState(null);
   const [activeSettingsTab, setActiveSettingsTab] = React.useState('geral');
+
+  // Modal de confirmação da Importação Completa (substituição do banco).
+  const [importModal, setImportModal] = React.useState(null); // { backup, qtdCot, qtdCtrl } | null
+  const [definirSenha, setDefinirSenha] = React.useState(true);
+  const [novaSenha, setNovaSenha] = React.useState('');
 
   // Dados operacionais (cotações/controles) não estão disponíveis nesta página.
   // Stubs vazios apenas para preservar o layout da aba "Banco de Dados".
@@ -105,15 +117,20 @@ export default function ConfiguracoesPage() {
   const fileInputRef = React.useRef(null);
 
   const importar = useMutation({
-    mutationFn: (backup) => importacaoService.importar(backup),
+    mutationFn: (payload) => importacaoService.importar(payload),
     onSuccess: (res) => {
       const r = res?.data || {};
       const c = r.cotacoes || {};
       const ct = r.controles || {};
       const u = r.usuarios || {};
+      const substituiu = r.modo === 'substituir';
+      const acesso = r.acessoMantido
+        ? ` Sua senha (${r.acessoMantido.email}) foi aplicada no novo banco.`
+        : '';
       toast.success(
-        `Importação concluída: ${c.criadas ?? 0} cotação(ões), ${ct.criados ?? 0} controle(s), ${u.criados ?? 0} usuário(s). Config aplicada.`,
-        { duration: 8000 }
+        `${substituiu ? 'Banco substituído pelo backup' : 'Importação concluída'}: ` +
+          `${c.criadas ?? 0} cotação(ões), ${ct.criados ?? 0} controle(s), ${u.criados ?? 0} usuário(s). Config aplicada.${acesso}`,
+        { duration: 9000 }
       );
       qc.invalidateQueries({ queryKey: ['configuracoes'] });
       qc.invalidateQueries({ queryKey: ['cotacoes'] });
@@ -217,7 +234,14 @@ export default function ConfiguracoesPage() {
           toast.error('JSON inválido: esperado um backup com "database" e/ou "settings".');
           return;
         }
-        importar.mutate(backup);
+        // Abre o modal de confirmação/segurança (senha do operador no novo banco).
+        setDefinirSenha(true);
+        setNovaSenha('');
+        setImportModal({
+          backup,
+          qtdCot: backup.database?.main?.quotations?.length ?? 0,
+          qtdCtrl: backup.database?.controles?.controles?.length ?? 0,
+        });
       } catch {
         toast.error('Não foi possível ler o arquivo: JSON inválido.');
       } finally {
@@ -226,6 +250,21 @@ export default function ConfiguracoesPage() {
     };
     reader.onerror = () => toast.error('Erro ao ler o arquivo.');
     reader.readAsText(file);
+  };
+
+  const confirmarImportacao = () => {
+    if (!importModal) return;
+    if (definirSenha && !novaSenha.trim()) {
+      toast.error('Informe a nova senha ou desmarque a opção.');
+      return;
+    }
+    const payload = {
+      backup: importModal.backup,
+      ...(definirSenha && novaSenha.trim() ? { manterSenha: novaSenha.trim() } : {}),
+    };
+    importar.mutate(payload);
+    setImportModal(null);
+    setNovaSenha('');
   };
 
   const tabs = [
@@ -239,6 +278,106 @@ export default function ConfiguracoesPage() {
 
   return (
     <div className="max-w-full md:max-w-[98vw] mx-auto w-full h-full">
+      {/* Modal de confirmação da Importação Completa (substituição do banco) */}
+      <AnimatePresence>
+        {importModal && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="no-print fixed inset-0 z-[9999] flex items-center justify-center bg-slate-950/70 p-4 backdrop-blur-xs font-sans text-left"
+          >
+            <motion.div
+              initial={{ scale: 0.95, y: 15 }}
+              animate={{ scale: 1, y: 0 }}
+              exit={{ scale: 0.95, y: 15 }}
+              className="bg-white rounded-2xl max-w-md w-full border border-slate-200 shadow-2xl overflow-hidden flex flex-col p-6"
+            >
+              <div className="flex items-start justify-between gap-3 mb-1">
+                <div className="flex items-center gap-2">
+                  <div className="p-2 bg-amber-100 rounded-lg text-amber-600">
+                    <AlertTriangle className="w-5 h-5" />
+                  </div>
+                  <h3 className="font-display font-medium text-sm tracking-wider uppercase text-slate-950">
+                    Substituir banco pelo backup
+                  </h3>
+                </div>
+                <button
+                  onClick={() => setImportModal(null)}
+                  className="text-slate-400 hover:text-slate-600 p-1 bg-slate-50 hover:bg-slate-100 rounded-lg cursor-pointer"
+                  aria-label="Fechar"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <p className="text-xs text-slate-500 leading-relaxed mb-4">
+                Todas as cotações e controles atuais serão <strong className="text-slate-700">apagados</strong> e
+                substituídos por <strong className="text-slate-700">{importModal.qtdCot}</strong> cotação(ões) e{' '}
+                <strong className="text-slate-700">{importModal.qtdCtrl}</strong> controle(s) do arquivo. Os usuários
+                também serão substituídos. Esta ação é <strong className="text-rose-600">irreversível</strong>.
+              </p>
+
+              {/* Manter acesso: senha do usuário logado no novo banco */}
+              <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5 space-y-3">
+                <label className="flex items-start gap-2.5 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={definirSenha}
+                    onChange={(e) => setDefinirSenha(e.target.checked)}
+                    className="mt-0.5 w-4 h-4 accent-slate-900 cursor-pointer"
+                  />
+                  <span className="text-[11px] text-slate-600 leading-relaxed">
+                    Definir a senha de <strong className="text-slate-800">{usuario?.email || 'seu usuário'}</strong>{' '}
+                    no banco importado (garante que você mantenha o acesso mesmo que a senha divirja no backup).
+                  </span>
+                </label>
+
+                {definirSenha && (
+                  <div className="relative">
+                    <Lock className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
+                    <input
+                      type="password"
+                      value={novaSenha}
+                      onChange={(e) => setNovaSenha(e.target.value)}
+                      autoFocus
+                      placeholder="Nova senha para o seu usuário"
+                      onKeyDown={(e) => e.key === 'Enter' && confirmarImportacao()}
+                      className="w-full pl-10 pr-4 py-2.5 bg-white border border-slate-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-slate-900 transition-all text-slate-800"
+                    />
+                  </div>
+                )}
+              </div>
+
+              <div className="mt-5 flex justify-end gap-3">
+                <button
+                  onClick={() => setImportModal(null)}
+                  disabled={importar.isPending}
+                  className="px-4 py-2 text-xs font-semibold text-slate-500 hover:text-slate-800 transition cursor-pointer disabled:opacity-60"
+                >
+                  Cancelar
+                </button>
+                <button
+                  onClick={confirmarImportacao}
+                  disabled={importar.isPending || (definirSenha && !novaSenha.trim())}
+                  className="px-5 py-2 bg-amber-600 hover:bg-amber-500 text-white rounded-lg text-xs font-bold uppercase tracking-wider transition cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed flex items-center gap-2"
+                >
+                  {importar.isPending ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin" /> Importando...
+                    </>
+                  ) : (
+                    <>
+                      <KeyRound className="w-4 h-4" /> Substituir e Importar
+                    </>
+                  )}
+                </button>
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
       <div className="bg-white rounded-2xl shadow-2xl w-full h-full flex flex-col overflow-hidden border border-slate-100 animate-in fade-in zoom-in-95 duration-200">
 
         {/* Unified undivided top bar */}
@@ -649,7 +788,7 @@ export default function ConfiguracoesPage() {
                       <div>
                         <h4 className="text-xs font-bold uppercase tracking-wider text-amber-300">Importação Completa (JSON)</h4>
                         <p className="text-[11px] text-slate-300 leading-relaxed mt-0.5">
-                          Restaure a partir de um arquivo JSON de backup (mesmo formato da Exportação Completa). A importação é <strong>idempotente</strong>: cotações/controles já existentes (por número) e usuários (por e-mail) são preservados; as configurações globais são reaplicadas. Usuários novos entram com senha temporária e troca obrigatória.
+                          Restaure a partir de um arquivo JSON de backup (mesmo formato da Exportação Completa). Esta importação <strong className="text-amber-300">SUBSTITUI o banco atual pelo backup</strong>: todas as cotações, controles e usuários atuais são <strong>apagados</strong> e recriados a partir do arquivo; as configurações globais são reaplicadas. Seu acesso de <strong>administrador é preservado</strong>. Usuários importados entram com senha temporária e troca obrigatória.
                         </p>
                       </div>
                     </div>
